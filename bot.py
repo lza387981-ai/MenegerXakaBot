@@ -305,7 +305,7 @@ async def roulette(message: Message):
     remember_member(message.from_user, message.chat.id)
 
     question = parts[1].strip() if len(parts) > 1 else "кто топ"
-    label = re.sub(r"^кто\\b", "", question, flags=re.IGNORECASE).strip(" \\t()[]{}?!.,:;")
+    label = re.sub(r"^кто\b", "", question, flags=re.IGNORECASE).strip(" ()[]{}?!.,:;")
     if not label:
         label = question.strip("?!.,:;") or "победитель"
 
