@@ -66,9 +66,42 @@ async def bot_is_admin(message):
         return False
 
 def target(message):
-    if message.reply_to_message and message.reply_to_message.from_user:
-        return message.reply_to_message.from_user
-    return None
+    # Telegram replies contain the original message in reply_to_message.
+    # Only a real Telegram user can be muted/banned; anonymous/channel senders
+    # have sender_chat instead of from_user and cannot be targeted as a member.
+    replied = message.reply_to_message
+    if replied is None:
+        logging.warning(
+            "Moderation command without reply: chat_id=%s message_id=%s from_user=%s",
+            message.chat.id,
+            message.message_id,
+            message.from_user.id if message.from_user else None,
+        )
+        return None
+    if replied.from_user is None:
+        logging.warning(
+            "Reply has no from_user: chat_id=%s reply_message_id=%s sender_chat=%s",
+            message.chat.id,
+            replied.message_id,
+            replied.sender_chat.id if replied.sender_chat else None,
+        )
+        return None
+    return replied.from_user
+
+def target_help(message):
+    replied = message.reply_to_message
+    if replied is None:
+        return (
+            "Telegram не передал ответ на сообщение. Нажми именно «Ответить» "
+            "на сообщение участника (не просто выделить/процитировать текст) и отправь команду ещё раз."
+        )
+    if replied.from_user is None:
+        return (
+            "В сообщении, на которое ты ответил, нет обычного пользователя "
+            "(возможно, это анонимный администратор или сообщение канала). "
+            "Такого отправителя нельзя замутить."
+        )
+    return "Не удалось определить участника. Попробуй ответить на его обычное текстовое сообщение."
 
 async def report_error(message, exc):
     await message.reply(f"Не удалось выполнить действие: {exc}")
@@ -109,7 +142,7 @@ async def mute(message: Message):
         await message.reply("Использование: ответь на сообщение командой /mute 1min")
         return
     if not user:
-        await message.reply("Ответь командой на сообщение участника, которого нужно заглушить.")
+        await message.reply(target_help(message))
         return
     if user.id == OWNER_ID:
         await message.reply("Нельзя ограничить владельца бота.")
@@ -130,7 +163,7 @@ async def unmute(message: Message):
         return
     user = target(message)
     if not user:
-        await message.reply("Ответь на сообщение участника командой /unmute.")
+        await message.reply(target_help(message))
         return
     try:
         await message.bot.restrict_chat_member(
@@ -152,7 +185,7 @@ async def ban(message: Message):
         return
     user = target(message)
     if not user:
-        await message.reply("Ответь на сообщение участника командой /ban.")
+        await message.reply(target_help(message))
         return
     if user.id == OWNER_ID:
         await message.reply("Нельзя заблокировать владельца бота.")
@@ -183,7 +216,7 @@ async def kick(message: Message):
         return
     user = target(message)
     if not user:
-        await message.reply("Ответь на сообщение участника командой /kick.")
+        await message.reply(target_help(message))
         return
     if user.id == OWNER_ID:
         await message.reply("Нельзя удалить владельца бота.")
@@ -201,7 +234,7 @@ async def warn(message: Message):
         return
     user = target(message)
     if not user:
-        await message.reply("Ответь на сообщение участника командой /warn.")
+        await message.reply(target_help(message))
         return
     row = db.execute("SELECT count FROM warnings WHERE chat_id=? AND user_id=?",
                      (message.chat.id, user.id)).fetchone()
@@ -218,7 +251,7 @@ async def warnings(message: Message):
         return
     user = target(message)
     if not user:
-        await message.reply("Ответь на сообщение участника командой /warnings.")
+        await message.reply(target_help(message))
         return
     row = db.execute("SELECT count FROM warnings WHERE chat_id=? AND user_id=?",
                      (message.chat.id, user.id)).fetchone()
