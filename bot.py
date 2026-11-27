@@ -66,48 +66,54 @@ async def bot_is_admin(message):
         return False
 
 def target(message):
-    # Telegram replies contain the original message in reply_to_message.
-    # Only a real Telegram user can be muted/banned; anonymous/channel senders
-    # have sender_chat instead of from_user and cannot be targeted as a member.
+    # First use the normal same-chat reply.
     replied = message.reply_to_message
-    if replied is None:
-        logging.warning(
-            "Moderation command without reply: chat_id=%s message_id=%s from_user=%s",
-            message.chat.id,
-            message.message_id,
-            message.from_user.id if message.from_user else None,
+    if replied is not None:
+        if replied.from_user is None:
+            logging.warning(
+                "Reply has no from_user: chat_id=%s reply_message_id=%s sender_chat=%s",
+                message.chat.id,
+                replied.message_id,
+                replied.sender_chat.id if replied.sender_chat else None,
+            )
+            return None
+        return replied.from_user
+
+    # Some Telegram clients send an external_reply + quote instead of
+    # reply_to_message. Use it only when Telegram identifies a real user.
+    external = getattr(message, "external_reply", None)
+    origin = getattr(external, "origin", None) if external else None
+    external_user = getattr(origin, "sender_user", None) if origin else None
+    if external_user is not None:
+        logging.info(
+            "Using external reply sender: chat_id=%s message_id=%s user_id=%s",
+            message.chat.id, message.message_id, external_user.id
         )
-        return None
-    if replied.from_user is None:
-        logging.warning(
-            "Reply has no from_user: chat_id=%s reply_message_id=%s sender_chat=%s",
-            message.chat.id,
-            replied.message_id,
-            replied.sender_chat.id if replied.sender_chat else None,
-        )
-        return None
-    return replied.from_user
+        return external_user
+
+    logging.warning(
+        "Moderation command without resolvable reply: chat_id=%s message_id=%s "
+        "external_reply=%s origin_type=%s quote=%s",
+        message.chat.id, message.message_id, bool(external),
+        type(origin).__name__ if origin else None,
+        bool(getattr(message, "quote", None)),
+    )
+    return None
 
 def target_help(message):
     replied = message.reply_to_message
     if replied is None:
         external = getattr(message, "external_reply", None)
+        origin = getattr(external, "origin", None) if external else None
+        external_user = getattr(origin, "sender_user", None) if origin else None
         quote = getattr(message, "quote", None)
-        logging.warning(
-            "Reply diagnostic: chat_id=%s message_id=%s thread_id=%s "
-            "reply_to_message=%s external_reply=%s quote=%s",
-            message.chat.id,
-            message.message_id,
-            message.message_thread_id,
-            False,
-            bool(external),
-            bool(quote),
-        )
         return (
-            "Диагностика: Telegram прислал команду без reply_to_message. "
-            f"ID команды: {message.message_id}; тема: {message.message_thread_id or 'нет'}; "
-            f"external_reply: {'есть' if external else 'нет'}; quote: {'есть' if quote else 'нет'}. "
-            "Это не ошибка распознавания команды — в самом обновлении нет ID исходного сообщения."
+            "Telegram прислал внешнюю цитату, но не передал отправителя как обычного пользователя. "
+            f"Тип источника: {type(origin).__name__ if origin else 'неизвестен'}; "
+            f"ID отправителя: {external_user.id if external_user else 'не передан'}; "
+            f"quote: {'есть' if quote else 'нет'}. "
+            "Если источник — канал, анонимный администратор или скрытый отправитель, "
+            "бот не сможет определить личный аккаунт."
         )
     if replied.from_user is None:
         return (
