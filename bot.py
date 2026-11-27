@@ -91,9 +91,23 @@ def target(message):
 def target_help(message):
     replied = message.reply_to_message
     if replied is None:
+        external = getattr(message, "external_reply", None)
+        quote = getattr(message, "quote", None)
+        logging.warning(
+            "Reply diagnostic: chat_id=%s message_id=%s thread_id=%s "
+            "reply_to_message=%s external_reply=%s quote=%s",
+            message.chat.id,
+            message.message_id,
+            message.message_thread_id,
+            False,
+            bool(external),
+            bool(quote),
+        )
         return (
-            "Telegram не передал ответ на сообщение. Нажми именно «Ответить» "
-            "на сообщение участника (не просто выделить/процитировать текст) и отправь команду ещё раз."
+            "Диагностика: Telegram прислал команду без reply_to_message. "
+            f"ID команды: {message.message_id}; тема: {message.message_thread_id or 'нет'}; "
+            f"external_reply: {'есть' if external else 'нет'}; quote: {'есть' if quote else 'нет'}. "
+            "Это не ошибка распознавания команды — в самом обновлении нет ID исходного сообщения."
         )
     if replied.from_user is None:
         return (
