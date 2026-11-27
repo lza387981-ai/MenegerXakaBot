@@ -4,6 +4,8 @@ import os
 import re
 import sqlite3
 import time
+import random
+from html import escape
 
 from dotenv import load_dotenv
 load_dotenv()
@@ -27,6 +29,13 @@ db = sqlite3.connect(DB_PATH)
 db.execute("""CREATE TABLE IF NOT EXISTS warnings (
     chat_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
     count INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(chat_id, user_id)
+)""")
+db.execute("""CREATE TABLE IF NOT EXISTS roulette_members (
+    chat_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    username TEXT,
+    full_name TEXT NOT NULL,
+    PRIMARY KEY(chat_id, user_id)
 )""")
 db.commit()
 
@@ -277,6 +286,68 @@ async def warnings(message: Message):
                      (message.chat.id, user.id)).fetchone()
     await message.reply(f"📋 У {user.full_name} предупреждений: {row[0] if row else 0}.")
 
+@dp.message(F.text.startswith("/рулетка"))
+async def roulette(message: Message):
+    text = (message.text or "").strip()
+    parts = text.split(maxsplit=1)
+    command = parts[0].split("@", 1)[0].lower() if parts else ""
+    if command != "/рулетка":
+        return
+    if not group_chat(message):
+        await message.reply("🎰 Рулетка работает только в группе.")
+        return
+    if not message.from_user:
+        await message.reply("Не удалось определить автора команды.")
+        return
+
+    # Remember the command sender too; the catch-all handler below remembers
+    # other group members whenever Telegram delivers their messages to the bot.
+    remember_member(message.from_user, message.chat.id)
+
+    question = parts[1].strip() if len(parts) > 1 else "кто топ"
+    label = re.sub(r"^кто\\b", "", question, flags=re.IGNORECASE).strip(" \\t()[]{}?!.,:;")
+    if not label:
+        label = question.strip("?!.,:;") or "победитель"
+
+    status = await message.answer("Загрузка 🔁")
+    await asyncio.sleep(0.6)
+    await status.edit_text("Кручу рулетку 🎰")
+    await asyncio.sleep(1.2)
+
+    rows = db.execute(
+        "SELECT user_id, username, full_name FROM roulette_members WHERE chat_id=?",
+        (message.chat.id,)
+    ).fetchall()
+    if not rows:
+        await status.edit_text(
+            "Пока некого выбирать 😅 Пусть участники напишут хотя бы одно сообщение после обновления бота."
+        )
+        return
+
+    special = next(
+        (row for row in rows if (row[1] or "").lstrip("@").casefold() == "priyanichek"),
+        None
+    )
+    others = [row for row in rows if not special or row[0] != special[0]]
+
+    # Priyanichek gets an 80% chance when present in the known group-member list.
+    if special and others:
+        winner = special if random.random() < 0.80 else random.choice(others)
+    elif special:
+        winner = special
+    else:
+        winner = random.choice(rows)
+
+    user_id, username, full_name = winner
+    if username:
+        mention = "@" + escape(username.lstrip("@"))
+    else:
+        mention = f'<a href="tg://user?id={user_id}">{escape(full_name)}</a>'
+    await status.edit_text(
+        f"🎰 <b>{escape(question)}</b>\n\n{mention} — <b>{escape(label)}!</b>",
+        parse_mode="HTML"
+    )
+
 @dp.message(Command("clear"))
 async def clear(message: Message):
     if not await allowed(message) or not await bot_is_admin(message):
@@ -295,6 +366,23 @@ async def clear(message: Message):
         f"🧹 Удалено: {deleted}. Telegram Bot API не позволяет боту получать произвольную историю чата; "
         "эта команда удаляет только команду и сообщение, на которое был дан ответ."
     )
+
+def remember_member(user, chat_id):
+    if not user or getattr(user, "is_bot", False):
+        return
+    db.execute(
+        """INSERT INTO roulette_members(chat_id, user_id, username, full_name)
+           VALUES(?,?,?,?)
+           ON CONFLICT(chat_id,user_id) DO UPDATE SET
+             username=excluded.username, full_name=excluded.full_name""",
+        (chat_id, user.id, user.username, user.full_name)
+    )
+    db.commit()
+
+@dp.message()
+async def remember_group_speakers(message: Message):
+    if group_chat(message) and message.from_user:
+        remember_member(message.from_user, message.chat.id)
 
 async def main():
     bot = Bot(TOKEN)
